@@ -339,13 +339,52 @@
     </section>
   </template>
 
-  <!-- ==================== JEMBATAN FETCH UNTUK GITHUB PAGES ==================== -->
+  <!-- ==================== JEMBATAN FETCH + AUTO-RETRY UNTUK 100+ SISWA ==================== -->
   <script>
     // GANTI URL DI BAWAH INI DENGAN URL WEB APP APPS SCRIPT ANDA (BERAKHIRAN /exec)
     const APPS_SCRIPT_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbySvwZIP41PqxG5UWprIPz0ugDolnVnIXoGeQvlUMOGrvE258ZtXtRvs86OVofEChtb3g/exec';
 
     (function initGitHubAppsScriptBridge() {
       if (window.google && window.google.script && window.google.script.run) return;
+
+      async function fetchWithAutoRetry(method, args, maxRetries = 4) {
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+          try {
+            const response = await fetch(APPS_SCRIPT_WEB_APP_URL, {
+              method: 'POST',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify({ action: method, args: args })
+            });
+
+            if (!response.ok) {
+              throw new Error('HTTP ' + response.status);
+            }
+
+            const res = await response.json();
+            if (res && res.ok) {
+              return res.data;
+            }
+
+            const serverMsg = (res && res.error) ? String(res.error) : 'Gagal memproses permintaan.';
+            const isBusy = /too many times|padat|timeout|exceeded|busy|lock/i.test(serverMsg);
+            if (isBusy && attempt < maxRetries) {
+              const jitterDelay = 1200 * (attempt + 1) + Math.floor(Math.random() * 1200);
+              await new Promise(r => setTimeout(r, jitterDelay));
+              continue;
+            }
+            throw new Error(serverMsg);
+
+          } catch (err) {
+            const isNetworkOrQuota = /Failed to fetch|NetworkError|HTTP 429|HTTP 503|too many times|padat/i.test(String(err.message || err));
+            if (isNetworkOrQuota && attempt < maxRetries) {
+              const jitterDelay = 1200 * (attempt + 1) + Math.floor(Math.random() * 1200);
+              await new Promise(r => setTimeout(r, jitterDelay));
+              continue;
+            }
+            throw err;
+          }
+        }
+      }
 
       function createRunner(state) {
         return new Proxy({}, {
@@ -363,26 +402,13 @@
                 return;
               }
 
-              fetch(APPS_SCRIPT_WEB_APP_URL, {
-                method: 'POST',
-                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: JSON.stringify({ action: method, args: args })
-              })
-              .then(response => {
-                if (!response.ok) throw new Error('HTTP Error ' + response.status);
-                return response.json();
-              })
-              .then(res => {
-                if (res && res.ok) {
-                  if (state.success) state.success(res.data);
-                } else {
-                  const err = new Error((res && res.error) || 'Gagal memproses permintaan dari server.');
+              fetchWithAutoRetry(method, args, 4)
+                .then(data => {
+                  if (state.success) state.success(data);
+                })
+                .catch(err => {
                   if (state.failure) state.failure(err);
-                }
-              })
-              .catch(err => {
-                if (state.failure) state.failure(err);
-              });
+                });
             };
           }
         });
@@ -395,7 +421,6 @@
       };
     })();
   </script>
-
   <!-- ==================== RUNTIME MODUL KAIDAH PENCACAHAN KELAS XII ==================== -->
   <script>
     window.KP_MODULES_REGISTRY = {};
